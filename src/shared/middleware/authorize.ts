@@ -5,14 +5,13 @@ import { ForbiddenError, UnauthorizedError } from "@/shared/errors";
 
 /**
  * Role-based authorization for STAFF routes.
- *
- * A STUDENT principal never satisfies `authorize` — students have no staff
- * role. Use `requireStudent` for student-only routes.
- *
+ * And a guard for student-only routes (enrollments, orders, dashboard, ...).
+ * 
+ * Assumes `authenticate` ran first. A STAFF principal is rejected with 403.
+ * 
  * Usage:
- *   router.post("/courses", authenticate, authorize("ADMIN", "INSTRUCTOR"), create)
- *
- * Assumes `authenticate` ran first. Fails closed with 401 if not.
+ *   app.get("/staff-only", authenticate, authorize("INSTRUCTOR"), staffHandler);
+ *   app.get("/student-only", authenticate, requireStudent(), studentHandler);
  */
 export function authorize(...roles: StaffRole[]) {
   if (roles.length === 0) {

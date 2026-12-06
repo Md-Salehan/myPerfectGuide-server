@@ -14,7 +14,7 @@ import {
   PLAN_URL_TO_ENUM,
   planDurationDays,
   planLabel,
-} from "./plan-map";
+} from "./checkout.helper";
 
 type StudentPrincipal = Extract<AuthenticatedPrincipal, { kind: "STUDENT" }>;
 
@@ -86,6 +86,98 @@ export async function getCheckoutQuote(params: {
   };
 }
 
+
+type AccessState =
+  | "NOT_PURCHASED"
+  | "PENDING"
+  | "ACTIVE"
+  | "EXPIRED"
+  | "CANCELLED"
+  | "COMPLETED";
+
+interface CourseAccessStatusResult {
+  courseId: string;
+  planType: AccessPlanType;
+  access: AccessState;
+  purchased: boolean;
+  expiresAt: string | null;
+  orderId: string | null;
+}
+
+export async function getCourseAccessStatus(params: {
+  student: StudentPrincipal;
+  courseId: string;
+  planUrlId: string;
+}): Promise<CourseAccessStatusResult> {
+  const prisma = await getPrisma();
+  const { student, courseId, planUrlId } = params;
+
+  const type = PLAN_URL_TO_ENUM[planUrlId];
+  if (!type) throw new NotFoundError("Unknown plan", "PLAN_NOT_FOUND");
+
+  // Single read: enrollment joined with its orders.
+  // `Enrollment.orders` is the authoritative link (renewals/upgrades).
+  const enrollment = await prisma.enrollment.findFirst({
+    where: {
+      studentId: student.student.id,
+      courseId,
+      planType: type,     // ← filter by the queried plan
+    },
+    select: {
+      status: true, planType: true, expiresAt: true,
+      orders: { where: { status: "PAID" }, orderBy: { createdAt: "desc" }, take: 1, select: { id: true } }
+    },
+  });
+
+  // No enrollment yet → check for an in-flight order to surface "PENDING".
+  // Only needed when there is no enrollment row at all.
+  let pendingOrderId: string | null = null;
+  if (!enrollment) {
+    const pending = await prisma.order.findFirst({
+      where: {
+        studentId: student.student.id,
+        courseId,
+        status: "PENDING",
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+    pendingOrderId = pending?.id ?? null;
+  }
+
+  const paidOrderId = enrollment?.orders[0]?.id ?? null;
+
+  // Derive access state.
+  const now = new Date();
+  let access: AccessState;
+
+  if (enrollment) {
+    if (enrollment.status === "CANCELLED") {
+      access = "CANCELLED";
+    } else if (enrollment.status === "COMPLETED") {
+      access = "COMPLETED";
+    } else if (enrollment.expiresAt && enrollment.expiresAt <= now) {
+      access = "EXPIRED";
+    } else {
+      access = "ACTIVE";
+    }
+  } else if (pendingOrderId) {
+    access = "PENDING";
+  } else {
+    access = "NOT_PURCHASED";
+  }
+
+  return {
+    courseId,
+    planType: type,
+    access,
+    purchased: !!paidOrderId,
+    expiresAt: enrollment?.expiresAt?.toISOString() ?? null,
+    orderId: paidOrderId ?? pendingOrderId,
+  };
+}
+
+
 /* ════════════════════════════════════════════════════════════════
    Create order + Razorpay order — POST /orders
    ════════════════════════════════════════════════════════════════ */
@@ -101,7 +193,7 @@ export interface CreateOrderResult {
   prefill: { email: string | null; contact: string | null };
 }
 
-const RAZORPAY_DISPLAY_NAME = "Coding Shuttle";
+const RAZORPAY_DISPLAY_NAME = "My Perfect Guide";
 
 export async function createOrderWithPayment(params: {
   student: StudentPrincipal;
@@ -178,6 +270,7 @@ export async function createOrderWithPayment(params: {
       studentId: student.student.id,
       courseId,
       status: "ACTIVE",
+      planType: type,
       OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
     },
     select: { id: true },
@@ -203,6 +296,7 @@ export async function createOrderWithPayment(params: {
       notes: {
         courseId,
         studentId: student.student.id,
+        planType: type,
       },
     });
     rzpOrderId = rzpOrder.id;
@@ -313,3 +407,6 @@ export async function createOrderWithPayment(params: {
     },
   };
 }
+
+
+

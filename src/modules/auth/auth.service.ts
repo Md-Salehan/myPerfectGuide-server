@@ -46,85 +46,6 @@ export async function findPrincipalByFirebaseUid(
 }
 
 /**
- * Create a Student account + Profile in one transaction.
- *
- * Race-safety: `firebaseUid` is @unique on both Student and Staff, so a
- * concurrent duplicate will surface as a Prisma P2002 on one of the inserts
- * and roll the transaction back — we map it to 409 ACCOUNT_EXISTS.
- *
- * Pre-check both tables to give a clean 409 before the transaction attempts
- * the unique-index race (defense in depth).
- */
-export async function createStudentAccount(params: {
-  firebaseUid: string;
-  verifiedClaims: VerifiedClaims;
-  input: StudentSignupInput;
-}): Promise<AuthenticatedPrincipal> {
-  const prisma = await getPrisma();
-  const { firebaseUid, verifiedClaims, input } = params;
-
-  await assertNoExistingAccount(firebaseUid);
-
-  try {
-    const created = await prisma.$transaction(async (tx) => {
-      const profile = await tx.profile.create({
-        data: {
-          ...buildProfileCreate(input),           // enrichment only
-          email: verifiedClaims.email ?? undefined,
-          phone: verifiedClaims.phone ?? undefined,
-          emailVerified: verifiedClaims.emailVerified,
-          phoneVerified: verifiedClaims.phoneVerified,
-        },
-      });
-      const student = await tx.student.create({
-        data: { profileId: profile.id, firebaseUid },
-        include: { profile: true },
-      });
-      return student;
-    });
-    return { kind: "STUDENT", student: created, profile: created.profile };
-  } catch (err) {
-    // existing mapUniqueViolation handles the generic case; add the
-    // email/phone distinction only if you want CONTACT_IN_USE vs
-    // ACCOUNT_EXISTS to differ for the frontend.
-    throw mapUniqueViolation(err, "Account already exists for this identity");
-  }
-}
-
-
-export async function loginOrRegisterStudent(params: {
-  verifiedClaims: VerifiedClaims;
-  input: StudentSignupInput;
-}): Promise<{ principal: AuthenticatedPrincipal; created: boolean }> {
-  const prisma = await getPrisma();
-  const { verifiedClaims, input } = params;
-
-  const existing = await prisma.student.findUnique({
-    where: { firebaseUid: verifiedClaims.uid },
-    include: { profile: true },
-  });
-
-  if (!existing) {
-    const principal = await createStudentAccount({
-      firebaseUid: verifiedClaims.uid,
-      verifiedClaims,
-      input,
-    });
-    return { principal, created: true };
-  }
-
-  if (existing.status !== "ACTIVE") {
-    throw new ForbiddenError("Account is not active", "ACCOUNT_INACTIVE");
-  }
-
-  return {
-    principal: { kind: "STUDENT", student: existing, profile: existing.profile },
-    created: false,
-  };
-}
-
-
-/**
  * Create a Staff account + Profile in one transaction.
  *
  * The role is validated to be INSTRUCTOR | MANAGER by Zod at the controller
@@ -219,51 +140,89 @@ function buildProfileCreate(
   return data;
 }
 
+
+
 /**
- * Flatten a principal into a client-facing DTO. Excludes firebaseUid.
+ * Create a Student account + Profile in one transaction.
+ *
+ * Race-safety: `firebaseUid` is @unique on both Student and Staff, so a
+ * concurrent duplicate will surface as a Prisma P2002 on one of the inserts
+ * and roll the transaction back — we map it to 409 ACCOUNT_EXISTS.
+ *
+ * Pre-check both tables to give a clean 409 before the transaction attempts
+ * the unique-index race (defense in depth).
  */
-export function toPrincipalDto(principal: AuthenticatedPrincipal): PrincipalDto {
-  if (principal.kind === "STUDENT") {
-    const s = principal.student;
-    const p = principal.profile;
-    const dto: StudentDto = {
-      kind: "STUDENT",
-      id: s.id,
-      profileId: s.profileId,
-      status: s.status,
-      email: p.email,
-      phone: p.phone,
-      firstName: p.firstName,
-      lastName: p.lastName,
-      kycStatus: p.kycStatus,
-      createdAt: s.createdAt.toISOString(),
-      updatedAt: s.updatedAt.toISOString(),
-    };
-    return dto;
+export async function createStudentAccount(params: {
+  firebaseUid: string;
+  verifiedClaims: VerifiedClaims;
+  input: StudentSignupInput;
+}): Promise<AuthenticatedPrincipal> {
+  const prisma = await getPrisma();
+  const { firebaseUid, verifiedClaims, input } = params;
+
+  await assertNoExistingAccount(firebaseUid);
+
+  try {
+    const created = await prisma.$transaction(async (tx) => {
+      const profile = await tx.profile.create({
+        data: {
+          ...buildProfileCreate(input),           // enrichment only
+          email: verifiedClaims.email ?? undefined,
+          phone: verifiedClaims.phone ?? undefined,
+          emailVerified: verifiedClaims.emailVerified,
+          phoneVerified: verifiedClaims.phoneVerified,
+        },
+      });
+      const student = await tx.student.create({
+        data: { profileId: profile.id, firebaseUid },
+        include: { profile: true },
+      });
+      return student;
+    });
+    return { kind: "STUDENT", student: created, profile: created.profile };
+  } catch (err) {
+    // existing mapUniqueViolation handles the generic case; add the
+    // email/phone distinction only if you want CONTACT_IN_USE vs
+    // ACCOUNT_EXISTS to differ for the frontend.
+    throw mapUniqueViolation(err, "Account already exists for this identity");
+  }
+}
+
+
+export async function loginOrRegisterStudent(params: {
+  verifiedClaims: VerifiedClaims;
+  input: StudentSignupInput;
+}): Promise<{ principal: AuthenticatedPrincipal; created: boolean }> {
+  const prisma = await getPrisma();
+  const { verifiedClaims, input } = params;
+
+  const existing = await prisma.student.findUnique({
+    where: { firebaseUid: verifiedClaims.uid },
+    include: { profile: true },
+  });
+
+  if (!existing) {
+    const principal = await createStudentAccount({
+      firebaseUid: verifiedClaims.uid,
+      verifiedClaims,
+      input,
+    });
+    return { principal, created: true };
   }
 
-  const st = principal.staff;
-  const p = principal.profile;
-  const dto: StaffDto = {
-    kind: "STAFF",
-    id: st.id,
-    profileId: st.profileId,
-    role: st.role,
-    status: st.status,
-    email: p.email,
-    phone: p.phone,
-    firstName: p.firstName,
-    lastName: p.lastName,
-    kycStatus: p.kycStatus,
-    createdAt: st.createdAt.toISOString(),
-    updatedAt: st.updatedAt.toISOString(),
+  if (existing.status !== "ACTIVE") {
+    throw new ForbiddenError("Account is not active", "ACCOUNT_INACTIVE");
+  }
+
+  return {
+    principal: { kind: "STUDENT", student: existing, profile: existing.profile },
+    created: false,
   };
-  return dto;
 }
+
+
 
 export async function logoutStudentSession(firebaseUid: string): Promise<void> {
   await getFirebaseAuth().revokeRefreshTokens(firebaseUid);
 }
 
-// Re-export for the controller/middleware to throw consistently.
-export { ForbiddenError };

@@ -1,5 +1,4 @@
 import type { StaffRole } from "@/generated/prisma/client";
-import type { AuthenticatedPrincipal } from "@/shared/types/express";
 
 /**
  * Client-facing principal DTO — flattened from the discriminated union.
@@ -14,6 +13,8 @@ export interface StudentDto {
   status: string;
   email: string | null;
   phone: string | null;
+  emailVerified: boolean;
+  phoneVerified: boolean;
   firstName: string | null;
   lastName: string | null;
   kycStatus: string;
@@ -29,6 +30,8 @@ export interface StaffDto {
   status: string;
   email: string | null;
   phone: string | null;
+  emailVerified: boolean;
+  phoneVerified: boolean;
   firstName: string | null;
   lastName: string | null;
   kycStatus: string;
@@ -38,9 +41,4 @@ export interface StaffDto {
 
 export type PrincipalDto = StudentDto | StaffDto;
 
-export interface MeResponse {
-  user: PrincipalDto;
-}
 
-/** Internal shape returned by findPrincipalByFirebaseUid. */
-export type Principal = AuthenticatedPrincipal;

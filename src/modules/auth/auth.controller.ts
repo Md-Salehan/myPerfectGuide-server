@@ -4,7 +4,6 @@ import {
   createStaffAccount,
   loginOrRegisterStudent,
   logoutStudentSession,
-  toPrincipalDto,
 } from "@/modules/auth/auth.service";
 import {
   staffSignupSchema,
@@ -13,17 +12,9 @@ import {
 import { UnauthorizedError } from "@/shared/errors";
 import { sendCreated, sendSuccess } from "@/shared/responses/api-response";
 import { parseOrThrow } from "@/shared/utils/validation";
+import { getAuthContext, toPrincipalDto } from "./auth.helper";
 
 
-function requireAuthContext(req: Request) {
-  if (!req.firebaseUid || !req.firebaseClaims) {
-    throw new UnauthorizedError(
-      "Authentication context missing",
-      "AUTH_CONTEXT_MISSING",
-    );
-  }
-  return { firebaseUid: req.firebaseUid, firebaseClaims: req.firebaseClaims };
-}
 
 /* ------------------------------------------------------------
    POST /api/v1/auth/login/student
@@ -36,7 +27,7 @@ function requireAuthContext(req: Request) {
    - 409 CONTACT_IN_USE   (token email/phone belongs to another account)
    ------------------------------------------------------------ */
 export async function loginStudent(req: Request, res: Response): Promise<void> {
-  const { firebaseClaims } = requireAuthContext(req);
+  const { firebaseClaims } = getAuthContext(req);
   const input = parseOrThrow(loginRegisterInputSchema, req.body ?? {});
 
   const { principal, created } = await loginOrRegisterStudent({
@@ -58,7 +49,7 @@ export async function loginStudent(req: Request, res: Response): Promise<void> {
    INSTRUCTOR | MANAGER — no auto-register on login for staff.
    ------------------------------------------------------------ */
 export async function signupStaff(req: Request, res: Response): Promise<void> {
-  const { firebaseUid, firebaseClaims } = requireAuthContext(req);
+  const { firebaseUid, firebaseClaims } = getAuthContext(req);
   const input = parseOrThrow(staffSignupSchema, req.body ?? {});
   const principal = await createStaffAccount({
     firebaseUid,
@@ -80,7 +71,7 @@ export function getMe(req: Request, res: Response): void {
    POST /api/v1/auth/logout
    ------------------------------------------------------------ */
 export async function logout(req: Request, res: Response): Promise<void> {
-  const { firebaseUid } = requireAuthContext(req);
+  const { firebaseUid } = getAuthContext(req);
   await logoutStudentSession(firebaseUid);
   res.status(204).end();
 }

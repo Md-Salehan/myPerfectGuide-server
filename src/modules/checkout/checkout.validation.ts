@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { PLAN_URL_IDS } from "./plan-map";
+import { PLAN_URL_IDS } from "./checkout.helper";
+import { paginationQuerySchema } from "@/shared/utils/validation";
 
 const planIdSchema = z.enum(PLAN_URL_IDS as [string, ...string[]]);
 
@@ -36,3 +37,25 @@ export type VerifyPaymentBody = z.infer<typeof verifyPaymentBodySchema>;
 export const orderIdParamSchema = z.object({
   id: z.string().uuid("id must be a UUID"),
 });
+
+/** Query for GET /orders (my purchases) */
+export const listMyOrdersQuerySchema = z.object({
+  paymentStatus: z
+    .enum(["PENDING", "PAID", "FAILED", "CANCELLED", "REFUNDED"])
+    .optional(),
+  courseId: z.string().uuid("courseId must be a UUID").optional(),
+});
+export type ListMyOrdersQuery = z.infer<typeof listMyOrdersQuerySchema>;
+
+
+
+
+export const courseAccessStatusQuerySchema = z.object({
+  courseId: z.string().uuid("courseId must be a UUID"),
+  plan: planIdSchema,
+});
+export type CourseAccessStatusQuery = z.infer<
+  typeof courseAccessStatusQuerySchema
+>;
+
+

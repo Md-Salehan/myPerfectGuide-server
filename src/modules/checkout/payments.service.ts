@@ -11,8 +11,9 @@ import {
 } from "@/shared/errors";
 import type { AuthenticatedPrincipal } from "@/shared/types/express";
 
-import { generateInvoiceNumber } from "./invoice-number";
-import { planDurationDays } from "./plan-map";
+import { generateInvoiceNumber, PLAN_URL_TO_ENUM, planDurationDays } from "./checkout.helper";
+import { ListMyOrdersQuery } from "./checkout.validation";
+import { AccessPlanType } from "@/generated/prisma/enums";
 
 type StudentPrincipal = Extract<AuthenticatedPrincipal, { kind: "STUDENT" }>;
 
@@ -333,18 +334,112 @@ export async function getOrderDetail(params: {
     })),
     enrollment: order.enrollment
       ? {
-          id: order.enrollment.id,
-          status: order.enrollment.status,
-          expiresAt: order.enrollment.expiresAt?.toISOString() ?? null,
-        }
+        id: order.enrollment.id,
+        status: order.enrollment.status,
+        expiresAt: order.enrollment.expiresAt?.toISOString() ?? null,
+      }
       : null,
     invoice: order.invoice
       ? {
-          id: order.invoice.id,
-          invoiceNumber: order.invoice.invoiceNumber,
-          status: order.invoice.status,
-          totalAmount: Number(order.invoice.totalAmount),
-        }
+        id: order.invoice.id,
+        invoiceNumber: order.invoice.invoiceNumber,
+        status: order.invoice.status,
+        totalAmount: Number(order.invoice.totalAmount),
+      }
       : null,
   };
 }
+
+
+
+interface MyPurchaseItem {
+  id: string;
+  status: string;
+  amount: number;
+  discount: number;
+  totalAmount: number;
+  currency: string;
+  planType: string | null;
+  planDurationDays: number | null;
+  createdAt: string;
+  course: {
+    id: string;
+    title: string;
+    slug: string;
+    thumbnail: string | null;
+  };
+  enrollment: {
+    id: string;
+    status: string;
+    expiresAt: string | null;
+  } | null;
+  invoice: {
+    id: string;
+    invoiceNumber: string;
+    status: string;
+    totalAmount: number;
+  } | null;
+}
+export async function listMyPurchases(params: {
+  student: StudentPrincipal;
+  query: ListMyOrdersQuery;
+}): Promise<MyPurchaseItem[]> {
+  const prisma = await getPrisma();
+  const { student, query } = params;
+
+  const orders = await prisma.order.findMany({
+    where: {
+      studentId: student.student.id,
+      ...(query.paymentStatus ? { status: query.paymentStatus } : {}),
+      ...(query.courseId ? { courseId: query.courseId } : {}),
+    },
+    include: {
+      course: {
+        select: { id: true, title: true, slug: true, thumbnail: true },
+      },
+      enrollment: {
+        select: { id: true, status: true, expiresAt: true },
+      },
+      invoice: {
+        select: {
+          id: true,
+          invoiceNumber: true,
+          status: true,
+          totalAmount: true,
+        },
+      },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  return orders.map((o) => ({
+    id: o.id,
+    status: o.status,
+    amount: Number(o.amount),
+    discount: Number(o.discount),
+    totalAmount: Number(o.totalAmount),
+    currency: o.currency,
+    planType: o.planType,
+    planDurationDays: o.planDurationDays,
+    createdAt: o.createdAt.toISOString(),
+    course: o.course,
+    enrollment: o.enrollment
+      ? {
+          id: o.enrollment.id,
+          status: o.enrollment.status,
+          expiresAt: o.enrollment.expiresAt?.toISOString() ?? null,
+        }
+      : null,
+    invoice: o.invoice
+      ? {
+          id: o.invoice.id,
+          invoiceNumber: o.invoice.invoiceNumber,
+          status: o.invoice.status,
+          totalAmount: Number(o.invoice.totalAmount),
+        }
+      : null,
+  }));
+}
+
+
+
